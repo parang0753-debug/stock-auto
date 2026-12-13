@@ -25,3 +25,7 @@ print("50일선:", c.tail(50).mean())
 print("150일선:", c.tail(150).mean())
 print("200일선:", c.tail(200).mean())
 print("데이터 수집 시험 성공")
+
+
+print("자동 주식 분석 프로그램 준비 완료")
+  
