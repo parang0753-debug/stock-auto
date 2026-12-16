@@ -33,13 +33,20 @@ for code in codes:
             continue
 
         c = p["Close"]
+        high_52w = c.tail(252).max()
+        low_52w = c.tail(252).min()
         close = c.iloc[-1]
         ma50 = c.tail(50).mean()
         ma150 = c.tail(150).mean()
         ma200 = c.tail(200).mean()
         ma200_prev = c.iloc[-220:-20].mean()
 
-ok = (close > ma50 > ma150 > ma200) and (ma200 > ma200_prev)
+ok = (
+    (close > ma50 > ma150 > ma200)
+    and (ma200 > ma200_prev)
+    and (close >= high_52w * 0.75)
+    and (close >= low_52w * 1.30)
+)
         result = "1차 통과" if ok else "미통과"
 
         print(
