@@ -13,7 +13,7 @@ stocks = stocks[
 ]
 
 codes = stocks["Code"].astype(str).str.zfill(6).tolist()
-codes = codes[:20]
+
 print("전체 조회 대상:", len(codes))
 
 print("코스피·코스닥 전체 종목 이동평균선 검사 시작")
