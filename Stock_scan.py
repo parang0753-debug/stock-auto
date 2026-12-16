@@ -6,12 +6,17 @@ today = datetime.now(ZoneInfo("Asia/Seoul"))
 end = today - timedelta(days=1)
 start = end - timedelta(days=550)
 
-codes = [
-    "005930", "000660", "005380", "000270", "035420",
-    "035720", "068270", "207940", "012450", "034020"
+stocks = fdr.StockListing("KRX")
+
+stocks = stocks[
+    stocks["Market"].isin(["KOSPI", "KOSDAQ"])
 ]
 
-print("10종목 이동평균선 검사 시작")
+codes = stocks["Code"].astype(str).str.zfill(6).tolist()
+codes = codes[:20]
+print("전체 조회 대상:", len(codes))
+
+print("코스피·코스닥 전체 종목 이동평균선 검사 시작")
 print("조회 종료일:", end.date())
 
 passed = []
