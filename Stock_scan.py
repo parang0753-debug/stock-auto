@@ -28,7 +28,7 @@ for code in codes:
         p = fdr.DataReader(code, str(start.date()), str(end.date()))
         p = p.sort_index().dropna(subset=["Close"])
 
-        if len(p) < 200:
+        if len(p) < 220:
             errors.append((code, "200거래일 데이터 부족"))
             continue
 
@@ -37,8 +37,9 @@ for code in codes:
         ma50 = c.tail(50).mean()
         ma150 = c.tail(150).mean()
         ma200 = c.tail(200).mean()
+        ma200_prev = c.iloc[-220:-20].mean()
 
-        ok = close > ma50 > ma150 > ma200
+ok = (close > ma50 > ma150 > ma200) and (ma200 > ma200_prev)
         result = "1차 통과" if ok else "미통과"
 
         print(
