@@ -41,13 +41,15 @@ for code in codes:
         ma200 = c.tail(200).mean()
         ma200_prev = c.iloc[-220:-20].mean()
 
-ok = (
-    (close > ma50 > ma150 > ma200)
-    and (ma200 > ma200_prev)
-    and (close >= high_52w * 0.75)
-    and (close >= low_52w * 1.30)
-)
+        
+        ok = (
+            (close > ma50 > ma150 > ma200)
+            and (ma200 > ma200_prev)
+            and (close >= high_52w * 0.75)
+            and (close >= low_52w * 1.30)
+        )
         result = "1차 통과" if ok else "미통과"
+
 
         print(
             code, "기준일:", p.index[-1].date(),
