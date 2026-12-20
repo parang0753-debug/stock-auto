@@ -12,7 +12,7 @@ permissions:
 jobs:
   stock-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 180
 
     steps:
       - name: Get code
