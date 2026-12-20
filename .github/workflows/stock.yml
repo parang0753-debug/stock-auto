@@ -1,4 +1,3 @@
-
 name: Stock Auto Test
 
 on:
@@ -7,16 +6,21 @@ on:
     - cron: '30 5 * * *'
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: stock-scan
+  cancel-in-progress: false
 
 jobs:
   stock-test:
     runs-on: ubuntu-latest
     timeout-minutes: 180
-
     steps:
       - name: Get code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -26,5 +30,29 @@ jobs:
       - name: Install packages
         run: pip install finance-datareader pandas
 
-      - name: Run stock test
-        run: python Stock_scan.py
+      - name: Restore saved progress
+        uses: actions/cache/restore@v4
+        with:
+          path: scan_results
+          key: stock-scan-${{ github.run_id }}
+          restore-keys: |
+            stock-scan-
+
+      - name: Run stock scan batch
+        run: python Stock_scan.py --batch-size 120 --max-seconds 1200
+
+      - name: Save progress artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scan-results-${{ github.run_id }}
+          path: scan_results/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Save progress cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: scan_results
+          key: stock-scan-${{ github.run_id }}
