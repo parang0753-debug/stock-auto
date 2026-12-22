@@ -64,11 +64,19 @@ jobs:
             fi
           done
 
-      
+
       - name: Run stage 2 screening
         if: success()
-        run: python Stock_stage2.py
-
+        shell: bash
+        run: |
+          for batch in $(seq 1 40); do
+            echo "Stage 2 batch $batch"
+            python Stock_stage2.py
+            if python -c 'import json,pathlib,sys; p=sorted(pathlib.Path("scan_results").glob("stage2_*.json")); sys.exit(0 if p and json.loads(p[-1].read_text(encoding="utf-8")).get("remaining_count")==0 else 1)'; then
+              echo "Stage 2 complete"
+              break
+            fi
+          done
       - name: Save progress artifact
         if: always()
         uses: actions/upload-artifact@v4
