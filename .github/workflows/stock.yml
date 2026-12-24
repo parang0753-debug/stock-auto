@@ -65,6 +65,7 @@ jobs:
           done
 
 
+
       - name: Run stage 2 screening
         if: success()
         shell: bash
@@ -77,6 +78,9 @@ jobs:
               break
             fi
           done
+      - name: Calculate RS ranking
+        if: success()
+        run: python Stock_rs.py
       - name: Save progress artifact
         if: always()
         uses: actions/upload-artifact@v4
