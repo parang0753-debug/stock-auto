@@ -95,7 +95,12 @@ def main():
                         else "30억 미만"
                     )
 
-            row["data_status"] = "확인"
+            row["data_status"] = (
+                "거래대금 확인" if 
+            row.get("avg_value_20d") not in
+            ("", None)
+                else "거래대금 미검증"
+            )
 
         except Exception as e:
             row["data_status"] = "미검증: " + str(e)[:100]
