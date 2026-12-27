@@ -59,9 +59,9 @@ def num(v):
 
 
 def account(rows, names, sj):
-    # Prefer consolidated (CFS) statements; use separate (OFS) only if no CFS.
+    # Respect fs_div when supplied; never mix CFS and OFS within a statement.
     for fs in ('CFS', 'OFS'):
-        matches = [r for r in rows if r.get('sj_div') in sj]
+        matches = [r for r in rows if r.get('sj_div') in sj and r.get('fs_div', fs) == fs]
         for name in names:
             for r in matches:
                 if r.get('account_nm','').strip().replace(' ','') == name:
@@ -114,6 +114,40 @@ def financial(key, corp, asof):
     return {'financial_status':'미검증','financial_reason':'조회 가능한 재무제표 없음','report_period':'','revenue':'','operating_profit':'','debt_ratio_pct':''}
 
 
+
+def disclosure_review(key, corp, asof):
+    """Find recent DART audit-related disclosures; do NOT infer audit opinion."""
+    cutoff = datetime.fromisoformat(asof).date()
+    start = cutoff - timedelta(days=550)
+    params = {'crtfc_key': key, 'corp_code': corp,
+              'bgn_de': start.strftime('%Y%m%d'),
+              'end_de': cutoff.strftime('%Y%m%d'),
+              'page_count': '100', 'page_no': '1'}
+    hits = []
+    pages = 0
+    try:
+        while pages < 5:
+            data = api('list.json', params)
+            status = data.get('status')
+            if status == '013':
+                return ('공시 검색 결과 없음', '', '감사의견 미검증')
+            if status != '000':
+                return ('공시 조회 실패', f'DART 상태 {status}', '감사의견 미검증')
+            for item in data.get('list', []):
+                title = item.get('report_nm', '')
+                if any(word in title for word in ('감사보고서', '감사의견', '사업보고서', '반기보고서', '검토보고서', '관리종목', '거래정지')):
+                    hits.append((item.get('rcept_dt', ''), title, item.get('rcept_no', '')))
+            pages += 1
+            if int(data.get('total_page', 1)) <= pages:
+                break
+            params['page_no'] = str(pages + 1)
+        hits.sort(reverse=True)
+        sample = ' | '.join(f'{dt} {title} [{no}]' for dt, title, no in hits[:5])
+        return ('관련 공시 발견' if hits else '관련 공시 미발견', sample, '감사의견 미검증')
+    except Exception as exc:
+        return ('공시 조회 실패', type(exc).__name__, '감사의견 미검증')
+
+
 def main():
     key = os.environ.get('DART_API_KEY','').strip()
     if not key:
@@ -123,7 +157,7 @@ def main():
     if not src.exists(): raise RuntimeError(f'후보 파일 없음: {src}')
     with src.open(encoding='utf-8-sig',newline='') as f: rows = list(csv.DictReader(f))
     cmap = corp_map(key)
-    fields = ['financial_status','financial_reason','report_period','revenue','operating_profit','debt_ratio_pct','audit_status','market_status','final_status']
+    fields = ['financial_status','financial_reason','report_period','revenue','operating_profit','debt_ratio_pct','audit_status','market_status','disclosure_status','disclosure_details','final_status']
     checked=0
     for row in rows:
         row.update({k:'' for k in fields})
@@ -140,6 +174,10 @@ def main():
             except Exception as exc:
                 result={'financial_status':'미검증','financial_reason':f'조회 실패: {type(exc).__name__}'}
         row.update(result)
+        ds, details, audit = disclosure_review(key, corp, asof) if corp else ('기업코드 없음', '', '감사의견 미검증')
+        row['disclosure_status'] = ds
+        row['disclosure_details'] = details
+        row['audit_status'] = audit
         row['final_status']='최종 검증 보류 (감사의견·관리/거래정지·공시 미검증)'
         print(row['code'],row['name'],row['financial_status'],row.get('financial_reason',''),flush=True)
         time.sleep(.15)
@@ -148,7 +186,7 @@ def main():
     dest=ROOT/f'dart_review_{asof}.csv'
     with dest.open('w',encoding='utf-8-sig',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=cols,extrasaction='ignore');writer.writeheader();writer.writerows(rows)
-    summary={'asof':asof,'preliminary_checked':checked,'financial_basic_confirmed':sum(r.get('financial_status')=='기초 재무지표 확인' for r in rows),'financial_caution_or_unverified':sum(r.get('financial_status') in ('주의/미검증','미검증') for r in rows),'final_approved':0,'limitations':'감사의견·관리종목·거래정지·공시 미검증. 최종 매수 신호 아님.'}
+    summary={'asof':asof,'preliminary_checked':checked,'financial_basic_confirmed':sum(r.get('financial_status')=='기초 재무지표 확인' for r in rows),'financial_caution_or_unverified':sum(r.get('financial_status') in ('주의/미검증','미검증') for r in rows),'final_approved':0,'disclosure_checked':sum(bool(r.get('disclosure_status')) for r in rows if r.get('screen_status')=='예비 통과'),'limitations':'DART 관련 공시 목록만 검색함. 감사의견 본문·관리종목·거래정지 여부는 미검증. 최종 매수 신호 아님.'}
     (ROOT/f'dart_summary_{asof}.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(summary,ensure_ascii=False,indent=2),flush=True)
 
