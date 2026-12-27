@@ -148,6 +148,40 @@ def disclosure_review(key, corp, asof):
         return ('공시 조회 실패', type(exc).__name__, '감사의견 미검증')
 
 
+
+def audit_opinion_review(key, corp, asof):
+    """Read auditor opinion from OpenDART; never equate no data with a clean opinion."""
+    cutoff = datetime.fromisoformat(asof).date()
+    for year in (cutoff.year - 1, cutoff.year - 2, cutoff.year - 3):
+        # Annual reports normally become available in the following spring.
+        if cutoff < datetime(year + 1, 4, 1).date():
+            continue
+        try:
+            data = api('accnutAdtorNmNdAdtOpinion.json', {
+                'crtfc_key': key, 'corp_code': corp,
+                'bsns_year': str(year), 'reprt_code': '11011'})
+        except Exception as exc:
+            return ('미검증', f'감사의견 API 오류: {type(exc).__name__}', '')
+        if data.get('status') == '013':
+            continue
+        if data.get('status') != '000':
+            return ('미검증', f"감사의견 API 상태: {data.get('status', 'unknown')}", '')
+        items = data.get('list') or []
+        opinions = []
+        for item in items:
+            # OpenDART field: adt_opinion. Some responses use adt_opinion_nm.
+            opinion = str(item.get('adt_opinion') or item.get('adt_opinion_nm') or '').strip()
+            if opinion and opinion not in ('-', '해당사항 없음'):
+                opinions.append(opinion)
+        if not opinions:
+            return ('미검증', f'{year}년 감사의견 값 없음', '')
+        unique = list(dict.fromkeys(opinions))
+        details = '; '.join(unique)
+        if all('적정' in v and not any(x in v for x in ('부적정', '한정', '의견거절')) for v in unique):
+            return ('적정 의견 확인', f'{year}년 사업보고서: {details}', str(year))
+        return ('주의', f'{year}년 사업보고서: {details}', str(year))
+    return ('미검증', '조회 가능한 최근 연간 감사의견 없음', '')
+
 def main():
     key = os.environ.get('DART_API_KEY','').strip()
     if not key:
@@ -157,7 +191,7 @@ def main():
     if not src.exists(): raise RuntimeError(f'후보 파일 없음: {src}')
     with src.open(encoding='utf-8-sig',newline='') as f: rows = list(csv.DictReader(f))
     cmap = corp_map(key)
-    fields = ['financial_status','financial_reason','report_period','revenue','operating_profit','debt_ratio_pct','audit_status','market_status','disclosure_status','disclosure_details','final_status']
+    fields = ['financial_status','financial_reason','report_period','revenue','operating_profit','debt_ratio_pct','audit_status','market_status','disclosure_status','disclosure_details','audit_details','audit_year','final_status']
     checked=0
     for row in rows:
         row.update({k:'' for k in fields})
@@ -177,8 +211,8 @@ def main():
         ds, details, audit = disclosure_review(key, corp, asof) if corp else ('기업코드 없음', '', '감사의견 미검증')
         row['disclosure_status'] = ds
         row['disclosure_details'] = details
-        row['audit_status'] = audit
-        row['final_status']='최종 검증 보류 (감사의견·관리/거래정지·공시 미검증)'
+        row['audit_status'], row['audit_details'], row['audit_year'] = audit_opinion_review(key, corp, asof) if corp else ('미검증', '기업코드 없음', '')
+        row['final_status']='최종 검증 보류 (현재 관리종목·거래정지 미검증)' if row['audit_status']=='적정 의견 확인' else '최종 검증 보류 (감사의견 또는 시장 상태 미검증/주의)'
         print(row['code'],row['name'],row['financial_status'],row.get('financial_reason',''),flush=True)
         time.sleep(.15)
     ROOT.mkdir(exist_ok=True)
@@ -186,7 +220,7 @@ def main():
     dest=ROOT/f'dart_review_{asof}.csv'
     with dest.open('w',encoding='utf-8-sig',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=cols,extrasaction='ignore');writer.writeheader();writer.writerows(rows)
-    summary={'asof':asof,'preliminary_checked':checked,'financial_basic_confirmed':sum(r.get('financial_status')=='기초 재무지표 확인' for r in rows),'financial_caution_or_unverified':sum(r.get('financial_status') in ('주의/미검증','미검증') for r in rows),'final_approved':0,'disclosure_checked':sum(bool(r.get('disclosure_status')) for r in rows if r.get('screen_status')=='예비 통과'),'limitations':'DART 관련 공시 목록만 검색함. 감사의견 본문·관리종목·거래정지 여부는 미검증. 최종 매수 신호 아님.'}
+    summary={'asof':asof,'preliminary_checked':checked,'financial_basic_confirmed':sum(r.get('financial_status')=='기초 재무지표 확인' for r in rows),'financial_caution_or_unverified':sum(r.get('financial_status') in ('주의/미검증','미검증') for r in rows),'final_approved':0,'audit_opinion_confirmed':sum(r.get('audit_status')=='적정 의견 확인' for r in rows),'audit_opinion_caution':sum(r.get('audit_status')=='주의' for r in rows),'disclosure_checked':sum(bool(r.get('disclosure_status')) for r in rows if r.get('screen_status')=='예비 통과'),'limitations':'감사의견 API의 보고된 의견을 확인하나 감사보고서 원문은 미검증. 현재 관리종목·거래정지 여부는 미검증. 최종 매수 신호 아님.'}
     (ROOT/f'dart_summary_{asof}.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(summary,ensure_ascii=False,indent=2),flush=True)
 
