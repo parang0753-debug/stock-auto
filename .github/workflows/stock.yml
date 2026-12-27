@@ -95,48 +95,8 @@ jobs:
 
       - name: Publish latest stock report
         if: success()
-        run: |
-          python - <<'PY'
-          import csv
-          import json
-          from pathlib import Path
-
-          root = Path("scan_results")
-          files = sorted(root.glob("dart_review_*.csv"))
-          if not files:
-              raise SystemExit("DART result missing")
-
-          src = files[-1]
-          date = src.stem.replace("dart_review_", "")
-          with src.open(encoding="utf-8-sig", newline="") as f:
-              rows = list(csv.DictReader(f))
-
-          candidates = [
-              r for r in rows
-              if r.get("screen_status") == "예비 통과"
-          ]
-          lines = [
-              "# 국내주식 추세추종 자동 보고서",
-              "",
-              f"기준일: {date}",
-              "",
-              "관리종목 및 거래정지 검증은 제외.",
-              "최종 매수 승인 보고서가 아님.",
-              "",
-              f"예비 후보: {len(candidates)}종목",
-              "",
-              "| 종목코드 | 종목명 |",
-              "|---|---|",
-          ]
-          for r in candidates:
-              lines.append(
-                  f"| {r.get('code','')} | {r.get('name','')} |"
-              )
-          Path("latest_report.md").write_text(
-              "\n".join(lines) + "\n", encoding="utf-8"
-          )
-          PY
-
+        run: python Stock_report.py
+        
       - name: Commit latest report
         if: success()
         run: |
