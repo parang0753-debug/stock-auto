@@ -1,0 +1,152 @@
+"""OpenDART financial cross-check of preliminary stock-screen candidates.
+
+Fail closed: absent API data, missing accounts, or unverifiable filings are never
+represented as clean financials or fully approved investment candidates.
+"""
+import csv
+import io
+import json
+import os
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path('scan_results')
+BASE = 'https://opendart.fss.or.kr/api/'
+REPORTS = [('11014','3분기'), ('11012','반기'), ('11013','1분기'), ('11011','사업보고서')]
+
+
+def api(endpoint, params, binary=False):
+    url = BASE + endpoint + '?' + urllib.parse.urlencode(params)
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent':'StockScreen/1.0'}), timeout=35) as res:
+                raw = res.read()
+            if binary:
+                return raw
+            data = json.loads(raw.decode('utf-8-sig'))
+            return data
+        except (OSError, ValueError) as exc:
+            if attempt == 2:
+                raise RuntimeError(f'{endpoint}: {type(exc).__name__}') from exc
+            time.sleep(1.5*(attempt+1))
+
+
+def corp_map(key):
+    raw = api('corpCode.xml', {'crtfc_key':key}, binary=True)
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            xml = archive.read('CORPCODE.xml')
+        root = ET.fromstring(xml)
+        return {x.findtext('stock_code').strip():x.findtext('corp_code').strip()
+                for x in root.findall('list') if (x.findtext('stock_code') or '').strip()}
+    except (zipfile.BadZipFile, KeyError, ET.ParseError) as exc:
+        raise RuntimeError('DART 기업코드 목록을 받지 못했습니다. 인증키 또는 API 상태를 확인하세요.') from exc
+
+
+def num(v):
+    if v is None: return None
+    v = str(v).strip().replace(',', '').replace(' ', '')
+    if v in ('', '-', '—'): return None
+    if v.startswith('(') and v.endswith(')'): v = '-' + v[1:-1]
+    try: return int(v)
+    except ValueError: return None
+
+
+def account(rows, names, sj):
+    # Prefer consolidated (CFS) statements; use separate (OFS) only if no CFS.
+    for fs in ('CFS', 'OFS'):
+        matches = [r for r in rows if r.get('fs_div') == fs and r.get('sj_div') in sj]
+        for name in names:
+            for r in matches:
+                if r.get('account_nm','').strip().replace(' ','') == name:
+                    v = num(r.get('thstrm_amount'))
+                    if v is not None: return v, fs
+    return None, ''
+
+
+def financial(key, corp, asof):
+    cutoff = datetime.fromisoformat(asof).date()
+    periods = []
+    for year in (cutoff.year, cutoff.year-1, cutoff.year-2):
+        for report, label in REPORTS:
+            # Don't select a report that is impossible to have been filed as of cutoff.
+            month = {'11013':5,'11012':8,'11014':11,'11011':4}[report]
+            eligible_year = year+1 if report == '11011' else year
+            if cutoff < datetime(eligible_year, month, 1).date(): continue
+            periods.append((year,report,label))
+    for year, report, label in periods:
+        data = api('fnlttSinglAcntAll.json', {'crtfc_key':key, 'corp_code':corp,
+                    'bsns_year':str(year), 'reprt_code':report, 'fs_div':'CFS'})
+        if data.get('status') == '013':
+            # No data for this filing period.
+            continue
+        if data.get('status') != '000':
+            return {'financial_status':'미검증', 'financial_reason':f"DART 조회 오류 {data.get('status','unknown')}", 'report_period':'', 'revenue':'', 'operating_profit':'', 'debt_ratio_pct':''}
+        rows = data.get('list', [])
+        assets, afs = account(rows, ['자산총계'], {'BS'})
+        liabilities, lfs = account(rows, ['부채총계'], {'BS'})
+        equity, efs = account(rows, ['자본총계'], {'BS'})
+        revenue, rfs = account(rows, ['매출액','영업수익','수익(매출액)'], {'IS','CIS'})
+        op, ofs = account(rows, ['영업이익(손실)','영업이익'], {'IS','CIS'})
+        ratio = round(liabilities / equity * 100, 2) if liabilities is not None and equity is not None and equity > 0 else None
+        reasons = []
+        if assets is None or liabilities is None or equity is None: reasons.append('재무상태표 필수값 누락')
+        if revenue is None: reasons.append('매출액 미확인')
+        if op is None: reasons.append('영업이익 미확인')
+        if equity is not None and equity <= 0: reasons.append('자본잠식/자본총계 0 이하 위험')
+        if op is not None and op < 0: reasons.append('영업손실')
+        if ratio is not None and ratio > 200: reasons.append('부채비율 200% 초과')
+        if assets is not None and liabilities is not None and equity is not None and abs(assets-liabilities-equity)>max(abs(assets)*.01,1_000_000): reasons.append('재무상태표 합계 불일치')
+        if afs and any(x and x != afs for x in (lfs,efs,rfs,ofs)): reasons.append('연결/별도 재무제표 혼합')
+        return {'financial_status': '주의/미검증' if reasons else '기초 재무지표 확인',
+                'financial_reason':'; '.join(reasons) if reasons else '기초 재무지표 확인(감사의견·관리종목·공시 별도)',
+                'report_period':f'{year} {label}', 'revenue':revenue if revenue is not None else '',
+                'operating_profit':op if op is not None else '', 'debt_ratio_pct':ratio if ratio is not None else ''}
+    return {'financial_status':'미검증','financial_reason':'조회 가능한 재무제표 없음','report_period':'','revenue':'','operating_profit':'','debt_ratio_pct':''}
+
+
+def main():
+    key = os.environ.get('DART_API_KEY','').strip()
+    if not key:
+        raise RuntimeError('GitHub Secrets의 DART_API_KEY가 설정되지 않았습니다.')
+    asof = (datetime.now(ZoneInfo('Asia/Seoul')).date()-timedelta(days=1)).isoformat()
+    src = ROOT/f'candidates_{asof}.csv'
+    if not src.exists(): raise RuntimeError(f'후보 파일 없음: {src}')
+    with src.open(encoding='utf-8-sig',newline='') as f: rows = list(csv.DictReader(f))
+    cmap = corp_map(key)
+    fields = ['financial_status','financial_reason','report_period','revenue','operating_profit','debt_ratio_pct','audit_status','market_status','final_status']
+    checked=0
+    for row in rows:
+        row.update({k:'' for k in fields})
+        row['audit_status']='미검증'; row['market_status']='미검증'
+        if row.get('screen_status') != '예비 통과':
+            row['financial_status']='검사 대상 아님'; row['final_status']='기초 조건 미통과'
+            continue
+        checked+=1
+        corp=cmap.get(row.get('code',''))
+        if not corp:
+            result={'financial_status':'미검증','financial_reason':'DART 기업코드 매칭 실패'}
+        else:
+            try: result=financial(key,corp,asof)
+            except Exception as exc:
+                result={'financial_status':'미검증','financial_reason':f'조회 실패: {type(exc).__name__}'}
+        row.update(result)
+        row['final_status']='최종 검증 보류 (감사의견·관리/거래정지·공시 미검증)'
+        print(row['code'],row['name'],row['financial_status'],row.get('financial_reason',''),flush=True)
+        time.sleep(.15)
+    ROOT.mkdir(exist_ok=True)
+    cols=list(rows[0].keys()) if rows else fields
+    dest=ROOT/f'dart_review_{asof}.csv'
+    with dest.open('w',encoding='utf-8-sig',newline='') as f:
+        writer=csv.DictWriter(f,fieldnames=cols,extrasaction='ignore');writer.writeheader();writer.writerows(rows)
+    summary={'asof':asof,'preliminary_checked':checked,'financial_basic_confirmed':sum(r.get('financial_status')=='기초 재무지표 확인' for r in rows),'financial_caution_or_unverified':sum(r.get('financial_status') in ('주의/미검증','미검증') for r in rows),'final_approved':0,'limitations':'감사의견·관리종목·거래정지·공시 미검증. 최종 매수 신호 아님.'}
+    (ROOT/f'dart_summary_{asof}.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
+    print(json.dumps(summary,ensure_ascii=False,indent=2),flush=True)
+
+if __name__=='__main__': main()
