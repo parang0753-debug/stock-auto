@@ -1,3 +1,4 @@
+
 name: Stock Auto Test
 
 on:
@@ -16,6 +17,7 @@ jobs:
   stock-test:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+
     steps:
       - name: Get code
         uses: actions/checkout@v4
@@ -64,23 +66,10 @@ jobs:
             fi
           done
 
-
-
-      - name: Run stage 2 screening
-        if: success()
-        shell: bash
-        run: |
-          for batch in $(seq 1 40); do
-            echo "Stage 2 batch $batch"
-            python Stock_stage2.py
-            if python -c 'import json,pathlib,sys; p=sorted(pathlib.Path("scan_results").glob("stage2_*.json")); sys.exit(0 if p and json.loads(p[-1].read_text(encoding="utf-8")).get("remaining_count")==0 else 1)'; then
-              echo "Stage 2 complete"
-              break
-            fi
-          done
-      - name: Calculate RS ranking
+      - name: Rank momentum and verify turnover
         if: success()
         run: python Stock_rs.py
+
       - name: Save progress artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -89,7 +78,6 @@ jobs:
           path: scan_results/
           if-no-files-found: warn
           retention-days: 30
-
 
       - name: Save progress cache
         if: always()
