@@ -69,7 +69,11 @@ jobs:
       - name: Rank momentum and verify turnover
         if: success()
         run: python Stock_rs.py
-
+      - name: Check DART financial statements
+        if: success()
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: python Stock_dart.py 
       - name: Save progress artifact
         if: always()
         uses: actions/upload-artifact@v4
