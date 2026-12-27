@@ -61,7 +61,7 @@ def num(v):
 def account(rows, names, sj):
     # Prefer consolidated (CFS) statements; use separate (OFS) only if no CFS.
     for fs in ('CFS', 'OFS'):
-        matches = [r for r in rows if r.get('fs_div') == fs and r.get('sj_div') in sj]
+        matches = [r for r in rows if r.get('sj_div') in sj]
         for name in names:
             for r in matches:
                 if r.get('account_nm','').strip().replace(' ','') == name:
@@ -83,6 +83,9 @@ def financial(key, corp, asof):
     for year, report, label in periods:
         data = api('fnlttSinglAcntAll.json', {'crtfc_key':key, 'corp_code':corp,
                     'bsns_year':str(year), 'reprt_code':report, 'fs_div':'CFS'})
+        if data.get('status') == '013':
+            data = api('fnlttSinglAcntAll.json', {'crtfc_key':key, 'corp_code':corp,
+                        'bsns_year':str(year), 'reprt_code':report, 'fs_div':'OFS'})
         if data.get('status') == '013':
             # No data for this filing period.
             continue
