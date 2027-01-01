@@ -78,7 +78,7 @@ def main():
     args=ap.parse_args()
     now=datetime.now(ZoneInfo('Asia/Seoul'))
     # Fixed date for a given daily run; prior closed calendar day, with latest available trading date validated per row.
-    asof=(now.date()-timedelta(days=1)).isoformat()
+    asof=(now.date().isoformat()
     start=(now.date()-timedelta(days=650)).isoformat()
     path=ROOT/f'{asof}.csv'
     print('조회 기준 상한:',asof,flush=True)
