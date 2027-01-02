@@ -186,7 +186,7 @@ def main():
     key = os.environ.get('DART_API_KEY','').strip()
     if not key:
         raise RuntimeError('GitHub Secrets의 DART_API_KEY가 설정되지 않았습니다.')
-    asof = (datetime.now(ZoneInfo('Asia/Seoul')).date()-timedelta(days=1)).isoformat()
+    asof = (datetime.now(ZoneInfo('Asia/Seoul')).date().isoformat()
     src = ROOT/f'candidates_{asof}.csv'
     if not src.exists(): raise RuntimeError(f'후보 파일 없음: {src}')
     with src.open(encoding='utf-8-sig',newline='') as f: rows = list(csv.DictReader(f))
