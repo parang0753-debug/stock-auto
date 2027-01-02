@@ -95,7 +95,7 @@ def match_row(table, name, code):
 
 
 def main():
-    asof = (datetime.now(ZoneInfo('Asia/Seoul')).date() - timedelta(days=1)).isoformat()
+    asof = (datetime.now(ZoneInfo('Asia/Seoul')).date().isoformat()
     source = ROOT / f'dart_review_{asof}.csv'
     if not source.exists():
         raise FileNotFoundError(f'DART 분석 결과 없음: {source}')
