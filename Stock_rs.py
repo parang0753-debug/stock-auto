@@ -68,7 +68,7 @@ def turnover_for_20_sessions(last_date):
 
 
 def main():
-    asof = (datetime.now(ZoneInfo('Asia/Seoul')).date() - timedelta(days=1)).isoformat()
+    asof = (datetime.now(ZoneInfo('Asia/Seoul')).date().isoformat()
     source = ROOT / f'{asof}.csv'
     meta_file = ROOT / f'{asof}.json'
     if not source.exists() or not meta_file.exists():
